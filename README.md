@@ -7,9 +7,9 @@ See `C:\Users\richm\.claude\plans\parallel-plotting-moonbeam.md` for the full pr
 ## Layout
 
 - `docs/` — API contract and Eric's account-setup checklist, kept in sync with what's actually implemented/done.
-- `wordpress-plugin-patch/` — the one new file (`class-ccd-raffle-app-api.php`) deployed onto the live `ccd-raffle` plugin on `bitnami@52.207.187.104`. This is the canonical source; the live plugin itself is not tracked here.
+- `wordpress-plugin-patch/` — the files this project adds to or modifies on the live `ccd-raffle` plugin on `bitnami@52.207.187.104` (`class-ccd-raffle-app-api.php` is new; `class-ccd-raffle-meta-box.php` is the plugin's existing event meta box, extended with the day-of parking product picker). This is the canonical source; the rest of the live plugin itself is not tracked here.
 - `mobile/` — the Flutter app.
 
 ## Status
 
-Phase 0 (WordPress REST endpoint) in progress. See `docs/setup-checklist.md` for what's done vs. pending on Eric's side (Square developer app, Apple entitlement, etc.).
+Live and running on Eric's physical iPhone. Core sale flow (raffle tickets + day-of parking passes), real Square Tap to Pay SDK wired on both platforms, branded with Cars & Coffee Darien's logo. Blocked only on Apple granting the Tap to Pay on iPhone entitlement before a real charge can go through — see `docs/setup-checklist.md`.
