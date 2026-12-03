@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:square_mobile_payments_sdk/square_mobile_payments_sdk.dart';
 import 'package:uuid/uuid.dart';
 import 'api_client.dart';
@@ -28,6 +30,16 @@ class SquarePaymentService {
     await _sdk.authManager.authorize(auth.authorizationCode, auth.locationId);
   }
 
+  /// iOS only: Tap to Pay on iPhone needs the merchant's Apple Account linked
+  /// once per device (Apple shows its own Tap to Pay terms sheet). Must run
+  /// after [ensureAuthorized]. No-op once linked, and on Android.
+  Future<void> ensureTapToPayLinked() async {
+    if (!Platform.isIOS) return;
+    final settings = _sdk.tapToPaySettings;
+    if (await settings.isAppleAccountLinked()) return;
+    await settings.linkAppleAccount();
+  }
+
   /// Prompts the buyer to tap their card and returns the real Square payment
   /// ID once the charge succeeds. Throws [SquarePaymentException] if the SDK
   /// reports anything other than success — callers should NOT record a local
@@ -35,6 +47,7 @@ class SquarePaymentService {
   /// before any network call.
   Future<String> charge({required int amountCents}) async {
     await ensureAuthorized();
+    await ensureTapToPayLinked();
 
     final paymentAttemptId = _uuid.v4();
 
