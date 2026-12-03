@@ -20,14 +20,14 @@ class SquarePaymentService {
   final Uuid _uuid = const Uuid();
 
   /// Authorizes against Square if not already authorized this session.
-  /// Fetches a fresh one-time code from our server each time — the code
-  /// expires in 60 minutes and is single-use, so there's no point caching it.
+  /// Fetches the current limited-scope access token from our server. The SDK
+  /// stays authorized across launches, so this only runs when it isn't.
   Future<void> ensureAuthorized() async {
     final state = await _sdk.authManager.getAuthorizationState();
     if (state == AuthorizationState.authorized) return;
 
     final auth = await _api.getMobileAuth();
-    await _sdk.authManager.authorize(auth.authorizationCode, auth.locationId);
+    await _sdk.authManager.authorize(auth.accessToken, auth.locationId);
   }
 
   /// iOS only: Tap to Pay on iPhone needs the merchant's Apple Account linked

@@ -87,6 +87,23 @@ This 4xx-vs-5xx split is exactly what the app's local sync queue should branch o
 
 **What happens server-side on success:** a real WooCommerce order is created (product = the existing raffle base product, line-item meta `_raffle_event_id` set, billing fields set from the request, status set straight to `completed`), which synchronously fires the *existing, unmodified* `CCD_Raffle_Tickets::generate_tickets()` hook — ticket numbers assigned, pot updated, and the buyer confirmation SMS sent, exactly as for a web purchase. Nothing in the ticket/SMS/pot system was changed to make this work.
 
+## `GET /mobile-auth`
+
+Gives the app what the Square Mobile Payments SDK needs: `authorize(accessToken, locationId)`.
+The SDK takes an **OAuth access token**, not a Reader-SDK "mobile authorization code".
+
+Response 200:
+```json
+{ "access_token": "EAAA...", "location_id": "L0ZY6MQBZHDSS", "expires_at": "2027-01-02T18:00:00Z" }
+```
+
+- The token comes from Square's OAuth **code flow**, which Eric authorizes once on his own account. Scopes are only
+  `PAYMENTS_WRITE PAYMENTS_WRITE_IN_PERSON MERCHANT_PROFILE_READ`.
+- The refresh token and app secret stay on the server, outside git. Code-flow refresh tokens don't expire.
+- Access tokens last 30 days. The server refreshes when fewer than 7 days are left and returns the current one.
+- Never return the account's personal access token here.
+- The app still reads `authorization_code` as a fallback, but the SDK rejects those, so they are not a valid value.
+
 ## Implementation notes for whoever builds the Flutter client
 
 - If `amount_charged_cents` doesn't match `ticket_price × quantity × 100`, the sale still goes through — a mismatch is just logged as an order note (price may have changed between the app's cached `/events` list and the sale). Don't block on this client-side either.

@@ -65,9 +65,10 @@ class ApiClient {
     return SaleResponse.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
-  /// A short-lived (60 min), one-time-use Square authorization code, minted
-  /// server-side. The app never sees or stores the real Square access token
-  /// — see docs/api-contract.md and the WordPress /mobile-auth endpoint.
+  /// A limited-scope Square OAuth access token (payments only) plus the
+  /// location ID. The server holds the refresh token and the app secret;
+  /// the app never sees the account's full personal access token.
+  /// See docs/api-contract.md and the WordPress /mobile-auth endpoint.
   Future<MobileAuth> getMobileAuth() async {
     final uri = Uri.parse('${ApiConfig.baseUrl}/mobile-auth');
     final res = await http.get(uri, headers: _headers);
