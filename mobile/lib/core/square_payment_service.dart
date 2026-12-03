@@ -40,6 +40,34 @@ class SquarePaymentService {
     await settings.linkAppleAccount();
   }
 
+  /// Square's own prompt just says "Connect hardware" when no reader is ready.
+  /// Fail early instead, with the Tap to Pay state spelled out, so staff (and
+  /// whoever supports them) can see which prerequisite is missing.
+  Future<void> _ensureCardInputAvailable() async {
+    final methods = await _sdk.paymentManager.getAvailableCardEntryMethods();
+    if (methods.isNotEmpty) return;
+
+    final parts = <String>[];
+    if (Platform.isIOS) {
+      final settings = _sdk.tapToPaySettings;
+      parts.add('capable=${await settings.isDeviceCapable()}');
+      parts.add('linked=${await settings.isAppleAccountLinked()}');
+    }
+    final readers = await _sdk.readerManager.getReaders();
+    if (readers.isEmpty) parts.add('readers=none');
+    for (final r in readers) {
+      final st = r.statusInfo;
+      final why = [st.unavailableReason?.name, st.unavailableReasonTitle, st.unavailableReasonDetail]
+          .whereType<String>()
+          .join(' / ');
+      parts.add('${r.model.name}:${st.status.name}${why.isEmpty ? '' : ' ($why)'}');
+      if (st.status != ReaderStatusInfoStatus.ready && (r.isConnectionRetryable ?? false)) {
+        await _sdk.readerManager.retryConnection(r.id);
+      }
+    }
+    throw SquarePaymentException('No card reader is ready. Tap to Pay status: ${parts.join(', ')}');
+  }
+
   /// Prompts the buyer to tap their card and returns the real Square payment
   /// ID once the charge succeeds. Throws [SquarePaymentException] if the SDK
   /// reports anything other than success — callers should NOT record a local
@@ -48,6 +76,7 @@ class SquarePaymentService {
   Future<String> charge({required int amountCents}) async {
     await ensureAuthorized();
     await ensureTapToPayLinked();
+    await _ensureCardInputAvailable();
 
     final paymentAttemptId = _uuid.v4();
 
