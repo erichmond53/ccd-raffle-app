@@ -2,9 +2,9 @@ import Flutter
 import SquareMobilePaymentsSDK
 import UIKit
 
-// Sandbox application ID for "CCD Raffle Mobile App" — see docs/credentials.local.md.
-// Swap for the production Application ID before any real-money release.
-private let squareApplicationId = "sandbox-sq0idb-YAjXgGPlVms4aXz3ptLiTg"
+// PRODUCTION application ID for "CCD Raffle Mobile App" (switched 2026-12-03, Eric approved).
+// Must match the server: wp-config CCD_SQUARE_ENV=production. Sandbox ID is in docs/credentials.local.md.
+private let squareApplicationId = "sq0idp-QCJY5KtC2kTdkdzkjfXmPQ"
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
