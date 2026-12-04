@@ -16,6 +16,19 @@ Checked via `hash_equals()` against the `CCD_RAFFLE_APP_API_KEY` constant in `wp
 
 This is a dedicated secret, not the WooCommerce REST consumer key/secret — don't reuse WooCommerce keys for this app, and don't reuse this key for anything else.
 
+### Staff PIN (added 2026-12-03)
+
+The app is distributed through an unlisted App Store link, so the compiled-in app key alone doesn't prove the user is staff. Every request also carries:
+
+```
+X-CCD-Staff-PIN: <pin the staff member typed>
+```
+
+- The server checks it with `hash_equals()` against `CCD_RAFFLE_STAFF_PIN` in `wp-config.php`, on **every** endpoint: `/events`, `/sales` and `/mobile-auth`.
+- A missing or wrong PIN returns `401 { "code": "invalid_staff_pin" }`. The app then forgets its saved PIN and shows the PIN screen again.
+- Brute-force guard: after 10 failures from one IP in 15 minutes, return `429 { "code": "too_many_attempts" }`.
+- Changing the PIN in wp-config signs every phone out on its next request.
+
 ## `GET /events`
 
 Returns upcoming, raffle-enabled, still-sellable events — the same "sellable" check (`CCD_Raffle::event_is_sellable()`) the web purchase page uses, so this list can never show an event the web page would refuse to sell for (or vice versa).
