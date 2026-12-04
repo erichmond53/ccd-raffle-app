@@ -1,8 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'features/events/event_picker_screen.dart';
+import 'core/staff_session.dart';
 import 'features/history/history_screen.dart';
+import 'features/staff/pin_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await StaffSession.instance.load();
   runApp(const CcdRaffleApp());
 }
 
@@ -17,7 +21,11 @@ class CcdRaffleApp extends StatelessWidget {
         colorSchemeSeed: Colors.deepOrange,
         useMaterial3: true,
       ),
-      home: const HomeScreen(),
+      // No staff PIN on this phone yet (or the server rejected it): ask first.
+      home: ListenableBuilder(
+        listenable: StaffSession.instance,
+        builder: (_, _) => StaffSession.instance.hasPin ? const HomeScreen() : const PinScreen(),
+      ),
     );
   }
 }
@@ -60,6 +68,12 @@ class HomeScreen extends StatelessWidget {
                 ));
               },
               style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 18)),
+            ),
+            const SizedBox(height: 32),
+            TextButton.icon(
+              icon: const Icon(Icons.lock_outline),
+              label: const Text('Lock this phone'),
+              onPressed: () => StaffSession.instance.clearPin(),
             ),
           ],
         ),

@@ -4,11 +4,13 @@ import 'api_config.dart';
 import 'models/mobile_auth.dart';
 import 'models/raffle_event.dart';
 import 'models/sale_response.dart';
+import 'staff_session.dart';
 
 class ApiClient {
   Map<String, String> get _headers => {
         'Content-Type': 'application/json',
         'X-CCD-Raffle-App-Key': ApiConfig.apiKey,
+        'X-CCD-Staff-PIN': StaffSession.instance.pin ?? '',
       };
 
   /// Upcoming, raffle-enabled, still-sellable events. Always fetch fresh —
@@ -54,7 +56,7 @@ class ApiClient {
         'buyer_email': buyerEmail,
         'square_payment_id': squarePaymentId,
         'amount_charged_cents': amountChargedCents,
-        'device_id': ApiConfig.deviceId,
+        'device_id': StaffSession.instance.deviceId,
       }),
     );
 
@@ -89,6 +91,13 @@ class ApiClient {
       message = (body['message'] as String?) ?? message;
     } catch (_) {
       // Non-JSON error body (e.g. a raw 502 from the server) — treat as transient below.
+    }
+
+    // The server rejected the staff PIN (changed, or never set on this phone):
+    // forget it so the app asks again.
+    if (code == 'invalid_staff_pin') {
+      StaffSession.instance.clearPin();
+      message = 'Staff PIN not accepted. Go back to the home screen and enter the current PIN.';
     }
 
     return ApiException(
