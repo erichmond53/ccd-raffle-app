@@ -19,6 +19,10 @@ class SquarePaymentService {
   final ApiClient _api = ApiClient();
   final Uuid _uuid = const Uuid();
 
+  /// Tap to Pay state gathered during the last charge(), shown under errors.
+  final List<String> _diag = [];
+  String get lastDiagnostics => _diag.join(' | ');
+
   /// Authorizes against Square if not already authorized this session.
   /// Fetches the current limited-scope access token from our server. The SDK
   /// stays authorized across launches, so this only runs when it isn't.
@@ -36,8 +40,11 @@ class SquarePaymentService {
   Future<void> ensureTapToPayLinked() async {
     if (!Platform.isIOS) return;
     final settings = _sdk.tapToPaySettings;
-    if (await settings.isAppleAccountLinked()) return;
+    final linked = await settings.isAppleAccountLinked();
+    _diag.add('before link: linked=$linked');
+    if (linked) return;
     await settings.linkAppleAccount();
+    _diag.add('link finished: linked=${await settings.isAppleAccountLinked()}');
   }
 
   /// Square's own prompt just says "Connect hardware" when no reader is ready.
@@ -45,6 +52,14 @@ class SquarePaymentService {
   /// whoever supports them) can see which prerequisite is missing.
   Future<void> _ensureCardInputAvailable() async {
     final methods = await _sdk.paymentManager.getAvailableCardEntryMethods();
+    _diag.add('methods=${methods.map((m) => m.name).toList()}');
+    if (Platform.isIOS) {
+      final s = _sdk.tapToPaySettings;
+      _diag.add('capable=${await s.isDeviceCapable()} linked=${await s.isAppleAccountLinked()}');
+    }
+    for (final r in await _sdk.readerManager.getReaders()) {
+      _diag.add('reader ${r.model.name} ${r.connectionType.name} ${r.statusInfo}');
+    }
     if (methods.isNotEmpty) return;
 
     final parts = <String>[];
@@ -74,6 +89,7 @@ class SquarePaymentService {
   /// sale on failure, unlike a successful charge which must be recorded
   /// before any network call.
   Future<String> charge({required int amountCents}) async {
+    _diag.clear();
     await ensureAuthorized();
     await ensureTapToPayLinked();
     await _ensureCardInputAvailable();
@@ -87,8 +103,11 @@ class SquarePaymentService {
         processingMode: ProcessingMode.autoDetect,
         allowCardSurcharge: false,
       ),
-      const PromptParameters(
-        additionalPaymentMethods: [],
+      PromptParameters(
+        // On iOS, Square treats Tap to Pay on iPhone as an "additional" method:
+        // without it the default prompt only says "Connect hardware". Manual
+        // keyed entry and cash stay off on purpose.
+        additionalPaymentMethods: Platform.isIOS ? const [AdditionalPaymentMethodType.tapToPay] : const [],
         mode: PromptMode.defaultMode,
       ),
     );
