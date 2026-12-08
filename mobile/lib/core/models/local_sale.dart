@@ -39,6 +39,9 @@ class LocalSale {
   final String buyerPhone;
   final String buyerEmail;
   final int amountChargedCents;
+  // 'card' (default, backward compatible with rows written before cash sales
+  // existed) or 'cash'.
+  final String paymentMethod;
   final DateTime createdAt;
   final SyncStatus syncStatus;
   final int? orderId;
@@ -59,6 +62,7 @@ class LocalSale {
     required this.buyerPhone,
     required this.buyerEmail,
     required this.amountChargedCents,
+    this.paymentMethod = 'card',
     required this.createdAt,
     this.syncStatus = SyncStatus.pending,
     this.orderId,
@@ -69,6 +73,7 @@ class LocalSale {
   });
 
   bool get isDayOfParking => saleType == 'dayof_parking';
+  bool get isCash => paymentMethod == 'cash';
 
   LocalSale copyWith({
     SyncStatus? syncStatus,
@@ -90,6 +95,7 @@ class LocalSale {
       buyerPhone: buyerPhone,
       buyerEmail: buyerEmail,
       amountChargedCents: amountChargedCents,
+      paymentMethod: paymentMethod,
       createdAt: createdAt,
       syncStatus: syncStatus ?? this.syncStatus,
       orderId: orderId ?? this.orderId,
@@ -113,6 +119,7 @@ class LocalSale {
       'buyer_phone': buyerPhone,
       'buyer_email': buyerEmail,
       'amount_charged_cents': amountChargedCents,
+      'payment_method': paymentMethod,
       'created_at': createdAt.toIso8601String(),
       'sync_status': syncStatusToString(syncStatus),
       'order_id': orderId,
@@ -136,6 +143,7 @@ class LocalSale {
       buyerPhone: row['buyer_phone'] as String,
       buyerEmail: row['buyer_email'] as String,
       amountChargedCents: row['amount_charged_cents'] as int,
+      paymentMethod: row['payment_method'] as String? ?? 'card',
       createdAt: DateTime.parse(row['created_at'] as String),
       syncStatus: syncStatusFromString(row['sync_status'] as String),
       orderId: row['order_id'] as int?,

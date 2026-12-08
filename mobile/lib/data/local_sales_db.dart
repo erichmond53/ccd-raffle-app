@@ -18,7 +18,7 @@ class LocalSalesDb {
     final path = p.join(dir.path, 'ccd_raffle_sales.db');
     _db = await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE local_sales (
@@ -33,6 +33,7 @@ class LocalSalesDb {
             buyer_phone TEXT NOT NULL,
             buyer_email TEXT NOT NULL,
             amount_charged_cents INTEGER NOT NULL,
+            payment_method TEXT NOT NULL DEFAULT 'card',
             created_at TEXT NOT NULL,
             sync_status TEXT NOT NULL DEFAULT 'pending',
             order_id INTEGER,
@@ -42,6 +43,16 @@ class LocalSalesDb {
             retry_count INTEGER NOT NULL DEFAULT 0
           )
         ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        // Existing installs already have real sales rows (card-only, pre-cash-support)
+        // — every one of them really was a card sale, so the 'card' default is correct,
+        // not just a placeholder.
+        if (oldVersion < 2) {
+          await db.execute(
+            "ALTER TABLE local_sales ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'card'",
+          );
+        }
       },
     );
     return _db!;

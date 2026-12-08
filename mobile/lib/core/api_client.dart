@@ -26,9 +26,11 @@ class ApiClient {
     return list.map((e) => RaffleEvent.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  /// Records one completed Square charge. Safe to call twice with the same
-  /// [squarePaymentId] — the server returns the identical result both times
-  /// rather than creating a duplicate order.
+  /// Records one completed sale (Square charge or cash). Safe to call twice
+  /// with the same [squarePaymentId] — the server returns the identical
+  /// result both times rather than creating a duplicate order. For cash
+  /// sales, [squarePaymentId] is actually a client-generated `CASH-<uuid>`
+  /// (see payment_screen.dart) since there's no real Square charge to key on.
   Future<SaleResponse> postSale({
     required int eventId,
     String saleType = 'raffle',
@@ -39,6 +41,7 @@ class ApiClient {
     required String buyerEmail,
     required String squarePaymentId,
     required int amountChargedCents,
+    String paymentMethod = 'card',
   }) async {
     final uri = Uri.parse('${ApiConfig.baseUrl}/sales');
     final res = await http.post(
@@ -54,6 +57,7 @@ class ApiClient {
         'buyer_email': buyerEmail,
         'square_payment_id': squarePaymentId,
         'amount_charged_cents': amountChargedCents,
+        'payment_method': paymentMethod,
         'device_id': ApiConfig.deviceId,
       }),
     );

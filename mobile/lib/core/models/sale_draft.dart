@@ -1,8 +1,11 @@
 import 'raffle_event.dart';
 
 enum SaleType { raffle, dayOfParking }
+enum PaymentMethod { card, cash }
 
 String saleTypeToApiString(SaleType t) => t == SaleType.dayOfParking ? 'dayof_parking' : 'raffle';
+
+String paymentMethodToApiString(PaymentMethod m) => m == PaymentMethod.cash ? 'cash' : 'card';
 
 /// In-progress sale, carried forward screen-to-screen as the staff member
 /// works through Event → (Sale Type) → Quantity → Buyer Info → Payment.
@@ -14,6 +17,7 @@ class SaleDraft {
   String buyerLastName;
   String buyerPhone;
   String buyerEmail;
+  PaymentMethod paymentMethod;
 
   SaleDraft({
     required this.event,
@@ -23,6 +27,7 @@ class SaleDraft {
     this.buyerLastName = '',
     this.buyerPhone = '',
     this.buyerEmail = '',
+    this.paymentMethod = PaymentMethod.card,
   });
 
   double get unitPrice => saleType == SaleType.dayOfParking ? (event.dayofPrice ?? 0) : event.ticketPrice;

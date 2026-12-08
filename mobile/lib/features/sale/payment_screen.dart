@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:square_mobile_payments_sdk/square_mobile_payments_sdk.dart';
+import 'package:uuid/uuid.dart';
 import '../../core/models/local_sale.dart';
 import '../../core/models/sale_draft.dart';
 import '../../core/square_payment_service.dart';
@@ -18,6 +19,7 @@ class PaymentScreen extends StatefulWidget {
 class _PaymentScreenState extends State<PaymentScreen> {
   final _square = SquarePaymentService();
   bool _charging = false;
+  bool _recordingCash = false;
   String? _errorMessage;
 
   Future<void> _chargeCard() async {
@@ -51,11 +53,37 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
   }
 
+  /// Cash has no hardware step (no card tap, no SDK confirmation) standing between
+  /// a button press and a recorded sale, so an explicit "did you actually get the
+  /// cash" confirmation is the only thing guarding against a mis-tap.
+  Future<void> _confirmAndRecordCash() async {
+    final total = widget.draft.amountChargedCents / 100;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Confirm Cash Payment'),
+        content: Text('Confirm \$${total.toStringAsFixed(2)} received in cash?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Confirm')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _recordingCash = true);
+
+    // No real Square charge exists for a cash sale, so there's nothing to key
+    // idempotency on except a locally-generated id — see docs/api-contract.md.
+    final cashPaymentId = 'CASH-${const Uuid().v4()}';
+    await _recordSaleAndProceed(cashPaymentId, paymentMethod: 'cash');
+  }
+
   /// The local row is written the instant the charge succeeds, before any
   /// network call — that row is the proof money was taken. Syncing it to
   /// WordPress is attempted right away but is best-effort: if it fails, the
   /// sale still shows up (as pending) in History, never lost.
-  Future<void> _recordSaleAndProceed(String squarePaymentId) async {
+  Future<void> _recordSaleAndProceed(String squarePaymentId, {String paymentMethod = 'card'}) async {
     final d = widget.draft;
 
     final sale = LocalSale(
@@ -69,6 +97,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       buyerPhone: d.buyerPhone,
       buyerEmail: d.buyerEmail,
       amountChargedCents: d.amountChargedCents,
+      paymentMethod: paymentMethod,
       createdAt: DateTime.now(),
     );
 
@@ -102,12 +131,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
             const SizedBox(height: 8),
             Text('\$${total.toStringAsFixed(2)}', style: Theme.of(context).textTheme.displaySmall),
             const SizedBox(height: 40),
-            if (_charging)
-              const Column(
+            if (_charging || _recordingCash)
+              Column(
                 children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: 12),
-                  Text('Hold card near the top of the phone...'),
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 12),
+                  Text(_charging ? 'Hold card near the top of the phone...' : 'Recording cash sale...'),
                 ],
               )
             else
@@ -124,6 +153,16 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
                       child: Text(_errorMessage != null ? 'Try Again' : 'Charge Card'),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('— or —'),
+                  const SizedBox(height: 16),
+                  OutlinedButton(
+                    onPressed: _confirmAndRecordCash,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                      child: Text('Cash'),
                     ),
                   ),
                 ],

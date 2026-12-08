@@ -26,6 +26,10 @@ class SuccessScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(sale.eventTitle, textAlign: TextAlign.center),
+            if (sale.isCash) ...[
+              const SizedBox(height: 4),
+              Text('Paid by cash', style: Theme.of(context).textTheme.bodySmall),
+            ],
             const SizedBox(height: 24),
             if (synced && sale.isDayOfParking)
               const Text('Confirmed.')

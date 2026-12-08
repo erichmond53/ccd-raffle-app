@@ -15,6 +15,26 @@ class CCD_Raffle_App_Api {
     private static $instance = null;
 
     /**
+     * Square's production OAuth client ID. Public (it's the app ID shown to the user on
+     * Square's own consent screen) -- not a secret, unlike CCD_SQUARE_APP_SECRET.
+     */
+    const SQUARE_OAUTH_CLIENT_ID = 'sq0idp-QCJY5KtC2kTdkdzkjfXmPQ';
+
+    /**
+     * Must match, character for character, the Redirect URL configured in Square
+     * Developer Console > CCD Raffle Mobile App > OAuth > Production.
+     */
+    const SQUARE_OAUTH_REDIRECT_URI = 'https://carsandcoffeedarien.com/wp-json/ccd-raffle/v1/square-oauth/callback';
+
+    const SQUARE_OAUTH_SCOPES = 'PAYMENTS_WRITE PAYMENTS_WRITE_IN_PERSON MERCHANT_PROFILE_READ';
+
+    /**
+     * get_option() key for the stored OAuth tokens (access_token, refresh_token, expires_at).
+     * autoload=no -- see save_square_oauth_tokens().
+     */
+    const SQUARE_OAUTH_OPTION = 'ccd_square_oauth_tokens';
+
+    /**
      * Get instance
      */
     public static function instance() {
@@ -29,6 +49,7 @@ class CCD_Raffle_App_Api {
      */
     private function __construct() {
         add_action( 'rest_api_init', array( $this, 'register_routes' ) );
+        add_action( 'admin_post_ccd_raffle_square_oauth_start', array( $this, 'handle_oauth_start' ) );
         // Called directly (not hooked back onto plugins_loaded) since this class is itself
         // instantiated from CCD_Raffle::init(), which already runs on plugins_loaded.
         $this->maybe_create_table();
@@ -81,7 +102,7 @@ class CCD_Raffle_App_Api {
             array(
                 'methods'             => 'GET',
                 'callback'            => array( $this, 'get_events' ),
-                'permission_callback' => array( $this, 'check_api_key' ),
+                'permission_callback' => array( $this, 'check_app_access' ),
             )
         );
 
@@ -91,7 +112,7 @@ class CCD_Raffle_App_Api {
             array(
                 'methods'             => 'POST',
                 'callback'            => array( $this, 'create_sale' ),
-                'permission_callback' => array( $this, 'check_api_key' ),
+                'permission_callback' => array( $this, 'check_app_access' ),
             )
         );
 
@@ -101,7 +122,20 @@ class CCD_Raffle_App_Api {
             array(
                 'methods'             => 'GET',
                 'callback'            => array( $this, 'get_mobile_auth_code' ),
-                'permission_callback' => array( $this, 'check_api_key' ),
+                'permission_callback' => array( $this, 'check_app_access' ),
+            )
+        );
+
+        // Public: hit directly by Square's browser redirect after Eric approves the OAuth
+        // consent screen, so it can't require the app-key header or a logged-in WP session.
+        // Protected instead by the one-time `state` value minted in handle_oauth_start().
+        register_rest_route(
+            'ccd-raffle/v1',
+            '/square-oauth/callback',
+            array(
+                'methods'             => 'GET',
+                'callback'            => array( $this, 'handle_oauth_callback' ),
+                'permission_callback' => '__return_true',
             )
         );
     }
@@ -118,6 +152,53 @@ class CCD_Raffle_App_Api {
 
         if ( empty( $expected ) || empty( $provided ) || ! hash_equals( $expected, $provided ) ) {
             return new WP_Error( 'invalid_api_key', __( 'Invalid or missing API key.', 'ccd-raffle' ), array( 'status' => 401 ) );
+        }
+
+        return true;
+    }
+
+    /**
+     * Combined permission callback for /events, /sales, /mobile-auth: app-key check, then
+     * staff PIN. WP REST only accepts a single permission_callback per route, so this chains
+     * the two rather than registering them separately.
+     */
+    public function check_app_access( WP_REST_Request $request ) {
+        $api_key_check = $this->check_api_key( $request );
+        if ( is_wp_error( $api_key_check ) ) {
+            return $api_key_check;
+        }
+        return $this->check_staff_pin( $request );
+    }
+
+    /**
+     * Staff PIN gate -- added because the app-key is baked into every install of the app
+     * binary, so it alone can't tell one staff member's phone from another's (or from a lost/
+     * ex-staff phone). Checked via hash_equals against CCD_RAFFLE_STAFF_PIN in wp-config.php.
+     * Rate-limited per IP (10 failures / 15 min) to blunt brute-forcing a short PIN.
+     *
+     * IMPORTANT: do not deploy this live before CCD_RAFFLE_STAFF_PIN is actually set in
+     * wp-config.php -- with it undefined, $expected is always empty and every request to
+     * /events, /sales, and /mobile-auth fails, including from legitimate staff phones.
+     */
+    private function check_staff_pin( WP_REST_Request $request ) {
+        $ip       = isset( $_SERVER['REMOTE_ADDR'] ) ? $_SERVER['REMOTE_ADDR'] : 'unknown';
+        $fail_key = 'ccd_staff_pin_fails_' . md5( $ip );
+
+        $fails = (int) get_transient( $fail_key );
+        if ( $fails >= 10 ) {
+            return new WP_Error(
+                'too_many_attempts',
+                __( 'Too many incorrect PIN attempts. Try again in 15 minutes.', 'ccd-raffle' ),
+                array( 'status' => 429 )
+            );
+        }
+
+        $provided = $request->get_header( 'x-ccd-staff-pin' );
+        $expected = defined( 'CCD_RAFFLE_STAFF_PIN' ) ? (string) CCD_RAFFLE_STAFF_PIN : '';
+
+        if ( empty( $expected ) || empty( $provided ) || ! hash_equals( $expected, (string) $provided ) ) {
+            set_transient( $fail_key, $fails + 1, 15 * MINUTE_IN_SECONDS );
+            return new WP_Error( 'invalid_staff_pin', __( 'Staff PIN not accepted.', 'ccd-raffle' ), array( 'status' => 401 ) );
         }
 
         return true;
@@ -215,6 +296,12 @@ class CCD_Raffle_App_Api {
         // 'raffle' (default, backward compatible) or 'dayof_parking'.
         $sale_type         = isset( $params['sale_type'] ) ? sanitize_text_field( $params['sale_type'] ) : 'raffle';
         $is_dayof          = ( 'dayof_parking' === $sale_type );
+        // 'card' (default, backward compatible with app versions sent before cash
+        // sales existed) or 'cash'. Any other value falls back to 'card' rather than
+        // erroring -- this field is purely descriptive (order payment method/title),
+        // never load-bearing for anything the ticket/SMS/pot system depends on.
+        $payment_method    = ( isset( $params['payment_method'] ) && 'cash' === $params['payment_method'] ) ? 'cash' : 'card';
+        $is_cash           = ( 'cash' === $payment_method );
 
         if ( $quantity < 1 ) {
             return new WP_Error( 'invalid_quantity', __( 'Quantity must be at least 1.', 'ccd-raffle' ), array( 'status' => 400 ) );
@@ -280,12 +367,19 @@ class CCD_Raffle_App_Api {
             $order->set_billing_phone( $phone );
             $order->set_billing_email( $email ? $email : 'noemail+' . $square_payment_id . '@carsandcoffeedarien.com' );
             $order->set_created_via( 'ccd-raffle-app' );
-            $order->set_payment_method( 'square_mobile_app' );
-            $order->set_payment_method_title( __( 'Square (Tap to Pay - Mobile App)', 'ccd-raffle' ) );
+            if ( $is_cash ) {
+                $order->set_payment_method( 'cash_mobile_app' );
+                $order->set_payment_method_title( __( 'Cash (In-Person - Mobile App)', 'ccd-raffle' ) );
+            } else {
+                $order->set_payment_method( 'square_mobile_app' );
+                $order->set_payment_method_title( __( 'Square (Tap to Pay - Mobile App)', 'ccd-raffle' ) );
+            }
 
             $note = sprintf(
-                'In-person %s sale via CCD Raffle App. Square Payment ID: %s. Device: %s.',
+                'In-person %s sale via CCD Raffle App (%s). %s: %s. Device: %s.',
                 $is_dayof ? 'day-of parking' : 'raffle',
+                $is_cash ? 'cash' : 'card',
+                $is_cash ? 'Local sale ID' : 'Square Payment ID',
                 $square_payment_id,
                 $device_id ? $device_id : 'unknown'
             );
@@ -302,7 +396,10 @@ class CCD_Raffle_App_Api {
             // For raffle sales this synchronously fires CCD_Raffle_Tickets::generate_tickets()
             // (ticket numbers, pot update, buyer SMS). Day-of parking items are skipped by
             // that hook since they carry no _raffle_event_id meta.
-            $order->update_status( 'completed', 'Payment captured via Square Tap to Pay mobile app. ' );
+            $order->update_status(
+                'completed',
+                $is_cash ? 'Cash payment recorded via CCD Raffle mobile app. ' : 'Payment captured via Square Tap to Pay mobile app. '
+            );
 
         } catch ( Exception $e ) {
             return new WP_Error( 'server_error', 'Failed to create order: ' . $e->getMessage(), array( 'status' => 500 ) );
@@ -334,61 +431,225 @@ class CCD_Raffle_App_Api {
 
     /**
      * GET /ccd-raffle/v1/mobile-auth
-     * Mints a short-lived (60 min), one-time-use Square "mobile authorization
-     * code" server-side and hands it to the app -- the raw Square access
-     * token (CCD_SQUARE_ACCESS_TOKEN) never leaves this server, per Square's
-     * own guidance for the Mobile Payments SDK. The app calls
-     * sdk.authorize(code, locationId) with the result of this endpoint,
-     * never with CCD_SQUARE_ACCESS_TOKEN directly.
+     * Hands the app what the Square Mobile Payments SDK's authorize(accessToken, locationId)
+     * actually needs: a real OAuth access token. (An earlier version of this endpoint minted
+     * a Reader-SDK-style one-time "mobile authorization code" instead -- the SDK rejects
+     * those; see docs/api-contract.md in the ccd-raffle-app repo for the full history.)
+     * The underlying OAuth refresh token and CCD_SQUARE_APP_SECRET never leave this server;
+     * CCD_SQUARE_ACCESS_TOKEN (the account owner's personal token) is no longer used here at all.
      */
     public function get_mobile_auth_code( WP_REST_Request $request ) {
-        $token       = defined( 'CCD_SQUARE_ACCESS_TOKEN' ) ? CCD_SQUARE_ACCESS_TOKEN : '';
         $location_id = defined( 'CCD_SQUARE_LOCATION_ID' ) ? CCD_SQUARE_LOCATION_ID : '';
-        $env         = defined( 'CCD_SQUARE_ENV' ) ? CCD_SQUARE_ENV : 'sandbox';
-
-        if ( empty( $token ) || empty( $location_id ) ) {
+        if ( empty( $location_id ) ) {
             return new WP_Error(
                 'square_not_configured',
-                __( 'CCD_SQUARE_ACCESS_TOKEN / CCD_SQUARE_LOCATION_ID not set in wp-config.php.', 'ccd-raffle' ),
+                __( 'CCD_SQUARE_LOCATION_ID not set in wp-config.php.', 'ccd-raffle' ),
                 array( 'status' => 500 )
             );
         }
 
-        $base_url = ( 'production' === $env )
-            ? 'https://connect.squareup.com'
-            : 'https://connect.squareupsandbox.com';
+        $tokens = $this->get_square_oauth_tokens();
+        if ( ! $tokens ) {
+            return new WP_Error(
+                'square_not_connected',
+                __( 'Square isn\'t connected yet. In WP-Admin, go to 50/50 Raffle > Square Connection and click Connect to Square.', 'ccd-raffle' ),
+                array( 'status' => 500 )
+            );
+        }
+
+        $tokens = $this->refresh_square_oauth_token_if_needed( $tokens );
+        if ( is_wp_error( $tokens ) ) {
+            return $tokens;
+        }
+
+        return rest_ensure_response(
+            array(
+                'access_token' => $tokens['access_token'],
+                'location_id'  => $location_id,
+                'expires_at'   => $tokens['expires_at'],
+            )
+        );
+    }
+
+    /**
+     * Currently-stored OAuth tokens, or null if Square has never been connected.
+     */
+    private function get_square_oauth_tokens() {
+        $tokens = get_option( self::SQUARE_OAUTH_OPTION, null );
+        if ( ! is_array( $tokens ) || empty( $tokens['access_token'] ) || empty( $tokens['refresh_token'] ) ) {
+            return null;
+        }
+        return $tokens;
+    }
+
+    /**
+     * Persist OAuth tokens. autoload=no -- these aren't needed on every page load,
+     * only on the (infrequent) /mobile-auth request, so there's no reason to add them
+     * to WordPress's autoloaded-options cache.
+     */
+    private function save_square_oauth_tokens( $tokens ) {
+        update_option( self::SQUARE_OAUTH_OPTION, $tokens, false );
+    }
+
+    /**
+     * Refreshes the access token if fewer than 7 days remain on it. Code-flow refresh
+     * tokens don't expire and (per Square's docs) aren't guaranteed to rotate on every
+     * refresh call -- keep the existing refresh_token unless Square returns a new one.
+     *
+     * @return array|WP_Error Updated tokens array, or WP_Error if refresh fails.
+     */
+    private function refresh_square_oauth_token_if_needed( $tokens ) {
+        $expires_at = strtotime( $tokens['expires_at'] );
+        if ( $expires_at && ( $expires_at - time() ) > 7 * DAY_IN_SECONDS ) {
+            return $tokens;
+        }
+
+        $secret = defined( 'CCD_SQUARE_APP_SECRET' ) ? CCD_SQUARE_APP_SECRET : '';
+        if ( empty( $secret ) ) {
+            return new WP_Error( 'square_not_configured', __( 'CCD_SQUARE_APP_SECRET not set in wp-config.php.', 'ccd-raffle' ), array( 'status' => 500 ) );
+        }
 
         $response = wp_remote_post(
-            $base_url . '/mobile/authorization-code',
+            'https://connect.squareup.com/oauth2/token',
             array(
-                'headers' => array(
-                    'Square-Version' => '2026-10-15',
-                    'Authorization'  => 'Bearer ' . $token,
-                    'Content-Type'   => 'application/json',
+                'headers' => array( 'Content-Type' => 'application/json' ),
+                'body'    => wp_json_encode(
+                    array(
+                        'client_id'     => self::SQUARE_OAUTH_CLIENT_ID,
+                        'client_secret' => $secret,
+                        'grant_type'    => 'refresh_token',
+                        'refresh_token' => $tokens['refresh_token'],
+                    )
                 ),
-                'body'    => wp_json_encode( array( 'location_id' => $location_id ) ),
                 'timeout' => 15,
             )
         );
 
         if ( is_wp_error( $response ) ) {
-            return new WP_Error( 'server_error', 'Could not reach Square: ' . $response->get_error_message(), array( 'status' => 500 ) );
+            return new WP_Error( 'server_error', 'Could not reach Square to refresh the token: ' . $response->get_error_message(), array( 'status' => 500 ) );
         }
 
-        $code    = wp_remote_retrieve_response_code( $response );
-        $body    = json_decode( wp_remote_retrieve_body( $response ), true );
+        $code = wp_remote_retrieve_response_code( $response );
+        $body = json_decode( wp_remote_retrieve_body( $response ), true );
 
-        if ( 200 !== $code || empty( $body['authorization_code'] ) ) {
-            return new WP_Error( 'server_error', 'Square did not return an authorization code.', array( 'status' => 500 ) );
+        if ( 200 !== $code || empty( $body['access_token'] ) ) {
+            return new WP_Error( 'square_refresh_failed', 'Square token refresh failed -- Square may need to be reconnected via 50/50 Raffle > Square Connection.', array( 'status' => 500 ) );
         }
 
-        return rest_ensure_response(
+        $updated = array(
+            'access_token'  => $body['access_token'],
+            // Square may omit refresh_token on a refresh response; keep the old one if so.
+            'refresh_token' => ! empty( $body['refresh_token'] ) ? $body['refresh_token'] : $tokens['refresh_token'],
+            'expires_at'    => $body['expires_at'],
+        );
+        $this->save_square_oauth_tokens( $updated );
+
+        return $updated;
+    }
+
+    /**
+     * admin_post_ccd_raffle_square_oauth_start
+     * Hit by the "Connect to Square" button on the Square Connection admin page.
+     * Mints a one-time `state`, stores it for 10 minutes, and redirects to Square's
+     * own OAuth consent screen. Gated on manage_options (not manage_woocommerce, like
+     * the rest of this plugin) since this grants real payment-processing access.
+     */
+    public function handle_oauth_start() {
+        check_admin_referer( 'ccd_raffle_square_oauth_start' );
+
+        if ( ! current_user_can( 'manage_options' ) ) {
+            wp_die( esc_html__( 'You do not have permission to connect Square.', 'ccd-raffle' ) );
+        }
+
+        $state = wp_generate_password( 32, false );
+        set_transient( 'ccd_square_oauth_state_' . $state, get_current_user_id(), 10 * MINUTE_IN_SECONDS );
+
+        $authorize_url = add_query_arg(
             array(
-                'authorization_code' => $body['authorization_code'],
-                'expires_at'         => $body['expires_at'],
-                'location_id'        => $location_id,
+                'client_id'    => self::SQUARE_OAUTH_CLIENT_ID,
+                'scope'        => rawurlencode( self::SQUARE_OAUTH_SCOPES ),
+                'session'      => 'false',
+                'state'        => $state,
+                'redirect_uri' => rawurlencode( self::SQUARE_OAUTH_REDIRECT_URI ),
+            ),
+            'https://connect.squareup.com/oauth2/authorize'
+        );
+
+        wp_redirect( $authorize_url );
+        exit;
+    }
+
+    /**
+     * GET /ccd-raffle/v1/square-oauth/callback
+     * Square redirects the browser here after Eric approves (or denies) the consent
+     * screen. Verifies `state`, exchanges the one-time `code` for OAuth tokens (the
+     * code expires in 5 minutes per Square's docs), stores them, and bounces back to
+     * the admin page with a success/failure notice.
+     */
+    public function handle_oauth_callback( WP_REST_Request $request ) {
+        $admin_url = admin_url( 'admin.php?page=ccd-raffle-square' );
+
+        $state = $request->get_param( 'state' );
+        $code  = $request->get_param( 'code' );
+
+        if ( empty( $state ) || false === get_transient( 'ccd_square_oauth_state_' . $state ) ) {
+            wp_redirect( add_query_arg( 'ccd_square_oauth', 'bad_state', $admin_url ) );
+            exit;
+        }
+        delete_transient( 'ccd_square_oauth_state_' . $state );
+
+        if ( empty( $code ) ) {
+            // Eric denied the consent screen, or Square sent an error instead of a code.
+            wp_redirect( add_query_arg( 'ccd_square_oauth', 'denied', $admin_url ) );
+            exit;
+        }
+
+        $secret = defined( 'CCD_SQUARE_APP_SECRET' ) ? CCD_SQUARE_APP_SECRET : '';
+        if ( empty( $secret ) ) {
+            wp_redirect( add_query_arg( 'ccd_square_oauth', 'not_configured', $admin_url ) );
+            exit;
+        }
+
+        $response = wp_remote_post(
+            'https://connect.squareup.com/oauth2/token',
+            array(
+                'headers' => array( 'Content-Type' => 'application/json' ),
+                'body'    => wp_json_encode(
+                    array(
+                        'client_id'     => self::SQUARE_OAUTH_CLIENT_ID,
+                        'client_secret' => $secret,
+                        'code'          => $code,
+                        'grant_type'    => 'authorization_code',
+                        'redirect_uri'  => self::SQUARE_OAUTH_REDIRECT_URI,
+                    )
+                ),
+                'timeout' => 15,
             )
         );
+
+        if ( is_wp_error( $response ) ) {
+            wp_redirect( add_query_arg( 'ccd_square_oauth', 'exchange_failed', $admin_url ) );
+            exit;
+        }
+
+        $http_code = wp_remote_retrieve_response_code( $response );
+        $body      = json_decode( wp_remote_retrieve_body( $response ), true );
+
+        if ( 200 !== $http_code || empty( $body['access_token'] ) || empty( $body['refresh_token'] ) ) {
+            wp_redirect( add_query_arg( 'ccd_square_oauth', 'exchange_failed', $admin_url ) );
+            exit;
+        }
+
+        $this->save_square_oauth_tokens(
+            array(
+                'access_token'  => $body['access_token'],
+                'refresh_token' => $body['refresh_token'],
+                'expires_at'    => $body['expires_at'],
+            )
+        );
+
+        wp_redirect( add_query_arg( 'ccd_square_oauth', 'connected', $admin_url ) );
+        exit;
     }
 
     /**

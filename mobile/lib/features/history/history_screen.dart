@@ -105,6 +105,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         subtitle: Text(
                           '${s.isDayOfParking ? "Parking" : "Raffle"} · '
                           '${s.buyerFirstName} ${s.buyerLastName} · '
+                          '${s.isCash ? "Cash" : "Card"} · '
                           '${DateFormat.jm().format(s.createdAt)}\n'
                           '${_statusLabel(s.syncStatus)}'
                           '${s.ticketNumbersFormatted != null ? ' · #${s.ticketNumbersFormatted}' : ''}'

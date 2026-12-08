@@ -38,6 +38,7 @@ class SyncService {
         buyerEmail: sale.buyerEmail,
         squarePaymentId: sale.squarePaymentId,
         amountChargedCents: sale.amountChargedCents,
+        paymentMethod: sale.paymentMethod,
       );
 
       await _db.update(sale.copyWith(

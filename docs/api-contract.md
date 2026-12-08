@@ -52,11 +52,14 @@ Called once per completed Square charge, after the SDK confirms the payment succ
   "buyer_email": "",
   "square_payment_id": "sq0idp-XXXXXXXXXXXXXXXXXXXXXX",
   "amount_charged_cents": 2500,
+  "payment_method": "card",
   "device_id": "staff-phone-1"
 }
 ```
 
-Required: `event_id`, `quantity`, `buyer_first_name`, `buyer_phone`, `square_payment_id`. `buyer_last_name`, `buyer_email`, `amount_charged_cents`, `device_id` are optional (a missing email gets a `noemail+<payment_id>@carsandcoffeedarien.com` placeholder so WooCommerce's billing-email field is never blank).
+Required: `event_id`, `quantity`, `buyer_first_name`, `buyer_phone`, `square_payment_id`. `buyer_last_name`, `buyer_email`, `amount_charged_cents`, `payment_method`, `device_id` are optional (a missing email gets a `noemail+<payment_id>@carsandcoffeedarien.com` placeholder so WooCommerce's billing-email field is never blank).
+
+`payment_method` is `"card"` (default, backward compatible with every app version before cash sales existed) or `"cash"`. Anything else is silently treated as `"card"` — this field is purely descriptive (sets the WooCommerce order's payment method/title and order-note wording), never load-bearing for ticket/pot/SMS generation. For a cash sale there's no real Square charge, so **`square_payment_id` is actually a client-generated `CASH-<uuid>`** (see `payment_screen.dart`) rather than a genuine Square payment ID — it still works as the idempotency key, but it means the dedup guarantee for cash sales only holds within a single local-DB lifetime: if the app's local data is lost before a cash sale syncs (reinstall, device wipe) and staff re-enters the same sale, a new UUID is generated and a second order is created with no way to detect the duplicate server-side. This is an inherent limitation of cash (there's no external system to dedupe against, unlike a real Square charge) — acceptable since cash receipts have no cryptographic proof-of-payment to begin with, but worth knowing about.
 
 **Response (both a fresh sale and an idempotent replay return this same shape):**
 ```json
@@ -90,4 +93,4 @@ This 4xx-vs-5xx split is exactly what the app's local sync queue should branch o
 ## Implementation notes for whoever builds the Flutter client
 
 - If `amount_charged_cents` doesn't match `ticket_price × quantity × 100`, the sale still goes through — a mismatch is just logged as an order note (price may have changed between the app's cached `/events` list and the sale). Don't block on this client-side either.
-- `square_payment_id` should be the actual Square Mobile Payments SDK payment ID, not a client-generated UUID — it's the one thing that's genuinely unique per real charge and lets the server dedupe correctly even across app reinstalls/local-data loss.
+- For a card sale, `square_payment_id` should be the actual Square Mobile Payments SDK payment ID, not a client-generated UUID — it's the one thing that's genuinely unique per real charge and lets the server dedupe correctly even across app reinstalls/local-data loss. For a cash sale (`payment_method: "cash"`) there's no such real ID, so the client generates a `CASH-<uuid>` instead — see the dedup caveat above.
