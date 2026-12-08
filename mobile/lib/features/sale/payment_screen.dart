@@ -36,7 +36,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
       setState(() {
         _charging = false;
         // A staff-initiated cancel isn't an error worth alarming over.
-        _errorMessage = e.code == PaymentErrorCode.canceled ? 'Cancelled.' : e.message;
+        _errorMessage = e.code == PaymentErrorCode.canceled
+            ? 'Cancelled.'
+            : '${e.message}\n\n${_square.lastDiagnostics}';
       });
     } on AuthorizeError catch (e) {
       if (!mounted) return;

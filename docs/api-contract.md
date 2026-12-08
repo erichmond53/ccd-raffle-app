@@ -16,6 +16,19 @@ Checked via `hash_equals()` against the `CCD_RAFFLE_APP_API_KEY` constant in `wp
 
 This is a dedicated secret, not the WooCommerce REST consumer key/secret — don't reuse WooCommerce keys for this app, and don't reuse this key for anything else.
 
+### Staff PIN (added 2026-12-03)
+
+The app is distributed through an unlisted App Store link, so the compiled-in app key alone doesn't prove the user is staff. Every request also carries:
+
+```
+X-CCD-Staff-PIN: <pin the staff member typed>
+```
+
+- The server checks it with `hash_equals()` against `CCD_RAFFLE_STAFF_PIN` in `wp-config.php`, on **every** endpoint: `/events`, `/sales` and `/mobile-auth`.
+- A missing or wrong PIN returns `401 { "code": "invalid_staff_pin" }`. The app then forgets its saved PIN and shows the PIN screen again.
+- Brute-force guard: after 10 failures from one IP in 15 minutes, return `429 { "code": "too_many_attempts" }`.
+- Changing the PIN in wp-config signs every phone out on its next request.
+
 ## `GET /events`
 
 Returns upcoming, raffle-enabled, still-sellable events — the same "sellable" check (`CCD_Raffle::event_is_sellable()`) the web purchase page uses, so this list can never show an event the web page would refuse to sell for (or vice versa).
@@ -89,6 +102,23 @@ Required: `event_id`, `quantity`, `buyer_first_name`, `buyer_phone`, `square_pay
 This 4xx-vs-5xx split is exactly what the app's local sync queue should branch on: 5xx → stays `pending`, retried; 4xx → `failed_permanent`, surfaced in the History screen for manual reconciliation.
 
 **What happens server-side on success:** a real WooCommerce order is created (product = the existing raffle base product, line-item meta `_raffle_event_id` set, billing fields set from the request, status set straight to `completed`), which synchronously fires the *existing, unmodified* `CCD_Raffle_Tickets::generate_tickets()` hook — ticket numbers assigned, pot updated, and the buyer confirmation SMS sent, exactly as for a web purchase. Nothing in the ticket/SMS/pot system was changed to make this work.
+
+## `GET /mobile-auth`
+
+Gives the app what the Square Mobile Payments SDK needs: `authorize(accessToken, locationId)`.
+The SDK takes an **OAuth access token**, not a Reader-SDK "mobile authorization code".
+
+Response 200:
+```json
+{ "access_token": "EAAA...", "location_id": "L0ZY6MQBZHDSS", "expires_at": "2027-01-02T18:00:00Z" }
+```
+
+- The token comes from Square's OAuth **code flow**, which Eric authorizes once on his own account. Scopes are only
+  `PAYMENTS_WRITE PAYMENTS_WRITE_IN_PERSON MERCHANT_PROFILE_READ`.
+- The refresh token and app secret stay on the server, outside git. Code-flow refresh tokens don't expire.
+- Access tokens last 30 days. The server refreshes when fewer than 7 days are left and returns the current one.
+- Never return the account's personal access token here.
+- The app still reads `authorization_code` as a fallback, but the SDK rejects those, so they are not a valid value.
 
 ## Implementation notes for whoever builds the Flutter client
 
