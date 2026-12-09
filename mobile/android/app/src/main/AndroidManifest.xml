@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
     <application
-        android:label="Cars &amp; Coffee Darien"
+        android:label="C&amp;C Darien"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
