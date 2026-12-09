@@ -36,9 +36,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
       setState(() {
         _charging = false;
         // A staff-initiated cancel isn't an error worth alarming over.
-        _errorMessage = e.code == PaymentErrorCode.canceled
-            ? 'Cancelled.'
-            : '${e.message}\n\n${_square.lastDiagnostics}';
+        _errorMessage = switch (e.code) {
+          PaymentErrorCode.canceled => 'Cancelled.',
+          // Seen 2026-12-09 with iOS screen recording on: Apple won't run
+          // Tap to Pay while the screen is being recorded or mirrored.
+          PaymentErrorCode.unsupportedMode =>
+            'Tap to Pay can\'t start right now. If the screen is being recorded '
+                'or mirrored (red dot at the top), stop it and tap Try Again.',
+          _ => '${e.message}\n\n${_square.lastDiagnostics}',
+        };
       });
     } on AuthorizeError catch (e) {
       if (!mounted) return;
