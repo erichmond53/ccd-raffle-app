@@ -1,9 +1,12 @@
+import 'dart:io' show Platform;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:square_mobile_payments_sdk/square_mobile_payments_sdk.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/models/local_sale.dart';
 import '../../core/models/sale_draft.dart';
 import '../../core/square_payment_service.dart';
+import '../../core/tap_to_pay_service.dart';
 import '../../data/local_sales_db.dart';
 import '../../data/sync_service.dart';
 import 'success_screen.dart';
@@ -43,8 +46,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
           PaymentErrorCode.unsupportedMode =>
             'Tap to Pay can\'t start right now. If the screen is being recorded '
                 'or mirrored (red dot at the top), stop it and tap Try Again.',
-          _ => '${e.message}\n\n${_square.lastDiagnostics}',
+          _ => e.message,
         };
+      });
+    } on TapToPayError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _charging = false;
+        _errorMessage = TapToPayService.describeError(e);
       });
     } on AuthorizeError catch (e) {
       if (!mounted) return;
@@ -140,38 +149,49 @@ class _PaymentScreenState extends State<PaymentScreen> {
             Text('\$${total.toStringAsFixed(2)}', style: Theme.of(context).textTheme.displaySmall),
             const SizedBox(height: 40),
             if (_charging || _recordingCash)
-              Column(
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 12),
-                  Text(_charging ? 'Hold card near the top of the phone...' : 'Recording cash sale...'),
-                ],
+              ListenableBuilder(
+                listenable: TapToPayService.instance,
+                builder: (context, _) {
+                  final preparing = _charging && TapToPayService.instance.status == TapToPayStatus.preparing;
+                  return Column(
+                    children: [
+                      const CircularProgressIndicator(),
+                      const SizedBox(height: 12),
+                      Text(
+                        _recordingCash
+                            ? 'Recording cash sale...'
+                            : preparing
+                                ? 'Getting Tap to Pay on iPhone ready...'
+                                : 'Starting Tap to Pay on iPhone...',
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  );
+                },
               )
             else
               Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.contactless, size: 64),
-                  const SizedBox(height: 20),
                   if (_errorMessage != null) ...[
                     Text(_errorMessage!, style: const TextStyle(color: Colors.red), textAlign: TextAlign.center),
                     const SizedBox(height: 16),
                   ],
-                  ElevatedButton(
+                  // Apple requirements 5.1-5.4: prominent, first in the list,
+                  // never greyed out, named "Tap to Pay on iPhone" when there
+                  // are other payment options. No icon (5.5 would require the
+                  // SF Symbol wave.3.right.circle).
+                  FilledButton(
                     onPressed: _chargeCard,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-                      child: Text(_errorMessage != null ? 'Try Again' : 'Charge Card'),
-                    ),
+                    style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 18)),
+                    child: Text(Platform.isIOS ? 'Tap to Pay on iPhone' : 'Charge Card',
+                        style: const TextStyle(fontSize: 18)),
                   ),
-                  const SizedBox(height: 16),
-                  const Text('— or —'),
                   const SizedBox(height: 16),
                   OutlinedButton(
                     onPressed: _confirmAndRecordCash,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-                      child: Text('Cash'),
-                    ),
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
+                    child: const Text('Cash'),
                   ),
                 ],
               ),

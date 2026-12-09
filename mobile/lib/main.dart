@@ -1,12 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 import 'features/events/event_picker_screen.dart';
 import 'core/staff_session.dart';
+import 'core/tap_to_pay_service.dart';
+import 'features/tap_to_pay/tap_to_pay_intro.dart';
+import 'features/tap_to_pay/tap_to_pay_screen.dart';
 import 'features/history/history_screen.dart';
 import 'features/staff/pin_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await StaffSession.instance.load();
+  // Warm up Tap to Pay on iPhone at launch and on every return to the
+  // foreground (Apple requirements 1.5 / 5.6).
+  TapToPayService.instance.start();
   runApp(const CcdRaffleApp());
 }
 
@@ -30,8 +36,21 @@ class CcdRaffleApp extends StatelessWidget {
   }
 }
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) TapToPayIntro.maybeShow(context);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -69,6 +88,16 @@ class HomeScreen extends StatelessWidget {
               },
               style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 18)),
             ),
+            if (TapToPayService.instance.isIOS) ...[
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => const TapToPayScreen(),
+                )),
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 18)),
+                child: const Text('Tap to Pay on iPhone'),
+              ),
+            ],
             const SizedBox(height: 32),
             TextButton.icon(
               icon: const Icon(Icons.lock_outline),
