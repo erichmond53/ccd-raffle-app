@@ -23,6 +23,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   final _square = SquarePaymentService();
   bool _charging = false;
   bool _recordingCash = false;
+  bool _approved = false;
   String? _errorMessage;
 
   Future<void> _chargeCard() async {
@@ -33,6 +34,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
     try {
       final squarePaymentId = await _square.charge(amountCents: widget.draft.amountChargedCents);
+      if (mounted) setState(() => _approved = true);
       await _recordSaleAndProceed(squarePaymentId);
     } on PaymentError catch (e) {
       if (!mounted) return;
@@ -160,6 +162,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       Text(
                         _recordingCash
                             ? 'Recording cash sale...'
+                            : _approved
+                                ? 'Payment approved. Recording sale...'
                             : preparing
                                 ? 'Getting Tap to Pay on iPhone ready...'
                                 : 'Starting Tap to Pay on iPhone...',
